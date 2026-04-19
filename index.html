@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jumping Derby - Realistic Obstacles</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            touch-action: manipulation;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        canvas {
+            background-color: #4ade80;
+            box-shadow: 0 0 50px rgba(0,0,0,0.5);
+            max-width: 100%;
+            max-height: 100%;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            right: 10px;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        #start-screen {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 10;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        #rule-modal {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.9);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            z-index: 20;
+            padding: 40px;
+        }
+        #countdown-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 5;
+            pointer-events: none;
+        }
+        #countdown-text {
+            font-size: 120px;
+            font-weight: 900;
+            font-style: italic;
+            color: #fbbf24;
+            text-shadow: 0 0 20px rgba(0,0,0,0.5);
+            transform: scale(0);
+            transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .btn {
+            padding: 12px 32px;
+            background: #e11d48;
+            color: white;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            border: none;
+            pointer-events: auto;
+        }
+        .btn-outline {
+            background: transparent;
+            border: 2px solid rgba(255,255,255,0.3);
+        }
+        .btn:hover {
+            transform: scale(1.05);
+            background: #f43f5e;
+        }
+        .btn-outline:hover {
+            background: rgba(255,255,255,0.1);
+        }
+        .horse-card, .level-card {
+            background: rgba(255, 255, 255, 0.05);
+            border: 2px solid transparent;
+            border-radius: 12px;
+            padding: 12px;
+            cursor: pointer;
+            transition: all 0.2s;
+            pointer-events: auto;
+        }
+        .horse-card { width: 155px; }
+        .level-card { width: 100px; text-align: center; }
+        
+        .horse-card:hover, .level-card:hover {
+            background: rgba(255, 255, 255, 0.15);
+        }
+        .selected {
+            border-color: #fbbf24;
+            background: rgba(251, 191, 36, 0.2);
+        }
+        .stat-label { font-size: 10px; font-weight: bold; color: rgba(255,255,255,0.6); margin-top: 4px; }
+        .stat-bar-bg { height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; margin-top: 2px; position: relative; }
+        .stat-bar-fill { height: 100%; border-radius: 3px; transition: width 0.3s ease-out; }
+
+        .boost-text {
+            color: #fbbf24;
+            font-weight: 900;
+            animation: pulse 0.5s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+        }
+        .horse-dot {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            border: 1px solid rgba(0,0,0,0.3);
+            transform: translate(-50%, -50%);
+            transition: all 0.1s linear;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 6px;
+            font-weight: bold;
+        }
+        #oval-map-container {
+            position: relative;
+            width: 200px;
+            height: 80px;
+            margin: 0 auto;
+            border: 4px solid rgba(255,255,255,0.2);
+            border-radius: 50px;
+            background: rgba(0,0,0,0.3);
+        }
+        .cond-best { color: #f472b6; }
+        .cond-good { color: #f87171; }
+        .cond-normal { color: #fbbf24; }
+        .cond-bad { color: #60a5fa; }
+        .cond-worst { color: #a78bfa; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+    
+    <!-- カウントダウン -->
+    <div id="countdown-overlay">
+        <div id="countdown-text"></div>
+    </div>
+
+    <!-- ルール説明モーダル -->
+    <div id="rule-modal">
+        <h2 class="text-3xl font-bold mb-6 text-yellow-400 italic">遊び方ガイド</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-2xl text-sm leading-relaxed">
+            <div class="bg-white/10 p-4 rounded-xl border border-white/10">
+                <h3 class="font-bold text-lg mb-2 text-red-400">基本操作</h3>
+                <p>・<strong>SPACEキー</strong> または <strong>画面タップ</strong>でジャンプ！</p>
+                <p>・障害物をタイミングよく避けて、ゴールを目指します。</p>
+            </div>
+            <div class="bg-white/10 p-4 rounded-xl border border-white/10">
+                <h3 class="font-bold text-lg mb-2 text-blue-400">スタミナとコンボ</h3>
+                <p>・ジャンプするとスタミナを消費します。</p>
+                <p>・障害物を連続で(接触せず)回避すると<strong>コンボ</strong>が発生！</p>
+                <p>・4コンボ達成で一定時間<strong>スパート(猛加速)</strong>します！</p>
+            </div>
+            <div class="bg-white/10 p-4 rounded-xl border border-white/10">
+                <h3 class="font-bold text-lg mb-2 text-green-400">コースの特性</h3>
+                <p>・前半は<strong>芝(緑)</strong>、後半は<strong>ダート(茶)</strong>です。</p>
+                <p>・馬によって得意な地面が異なります。相性を見極めましょう！</p>
+            </div>
+            <div class="bg-white/10 p-4 rounded-xl border border-white/10">
+                <h3 class="font-bold text-lg mb-2 text-yellow-400">馬の状態</h3>
+                <p>・<strong>調子</strong>が良いほど、スピードやスタミナ効率が上がります。</p>
+                <p>・<strong>脚質(先行/逃げ/追込)</strong>によって、レース中のペース配分が変化します。</p>
+            </div>
+        </div>
+        <button onclick="closeRules()" class="btn mt-8 w-48">閉じる</button>
+    </div>
+
+    <div id="ui-overlay">
+        <div id="course-progress" class="bg-black/40 backdrop-blur-sm p-3 rounded-lg border border-white/10 w-fit mx-auto text-center">
+            <div class="text-[10px] uppercase mb-1 font-bold tracking-widest opacity-80 text-yellow-400">コースマップ (前半芝 / 後半砂)</div>
+            <div id="oval-map-container">
+                <div class="absolute left-1/2 top-0 w-1 h-3 bg-white/50 -translate-x-1/2"></div>
+                <div class="absolute left-0 top-1/2 w-3 h-1 bg-amber-700/50 -translate-y-1/2"></div>
+                <div class="absolute right-0 top-1/2 w-3 h-1 bg-amber-700/50 -translate-y-1/2"></div>
+                <div id="map-horses-container" class="absolute inset-0"></div>
+            </div>
+        </div>
+
+        <div class="flex justify-between items-end w-full px-4">
+            <div class="flex flex-col gap-1">
+                <div class="text-4xl font-black italic tracking-tighter">
+                    <span id="rank-val">1</span><span class="text-sm">位</span>
+                </div>
+                <div class="text-xl font-bold bg-black/20 px-2 py-1 rounded inline-block">
+                    <span id="distance-val">0</span><span class="text-sm opacity-70 ml-1">m</span>
+                </div>
+                <div class="mt-1">
+                    <div class="text-[10px] uppercase font-bold opacity-70 mb-1">スタミナ</div>
+                    <div class="w-48 h-2 bg-gray-700 rounded-full border border-white/10 overflow-hidden">
+                        <div id="stamina-bar" class="h-full bg-gradient-to-r from-yellow-500 to-yellow-300 rounded-full w-full transition-all duration-100"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="combo-container" class="flex flex-col items-end gap-1">
+                <div id="boost-status" class="hidden boost-text text-2xl">スパート!!</div>
+                <div class="flex items-center gap-2 bg-black/20 p-2 rounded">
+                    <div class="text-[10px] font-bold uppercase opacity-80">コンボ:</div>
+                    <div id="combo-dots" class="flex gap-1">
+                        <div class="w-3 h-3 rounded-full bg-white/20"></div>
+                        <div class="w-3 h-3 rounded-full bg-white/20"></div>
+                        <div class="w-3 h-3 rounded-full bg-white/20"></div>
+                        <div class="w-3 h-3 rounded-full bg-white/20"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="start-screen">
+        <div class="flex items-center gap-4 mb-3">
+            <h1 class="text-3xl font-black tracking-tighter italic text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-red-500 uppercase">Jumping Derby</h1>
+            <button onclick="showRules()" class="btn btn-outline text-xs px-3 py-1">ルール</button>
+        </div>
+        
+        <div class="text-center mb-3">
+            <p class="text-xs font-bold mb-1 opacity-80 text-yellow-200">難易度</p>
+            <div class="flex gap-2 justify-center">
+                <div class="level-card px-4 py-1 text-xs" onclick="selectLevel(0, this)">やさしい</div>
+                <div class="level-card selected px-4 py-1 text-xs" onclick="selectLevel(1, this)">ふつう</div>
+                <div class="level-card px-4 py-1 text-xs" onclick="selectLevel(2, this)">つよい</div>
+            </div>
+        </div>
+
+        <div class="text-center mb-4 w-full">
+            <p class="text-xs font-bold mb-2 opacity-80 text-yellow-200">出走馬を選択 (各馬 枠番確定済み)</p>
+            <div id="horse-selector-container" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 max-w-6xl mx-auto px-4"></div>
+        </div>
+
+        <button id="start-btn" class="btn text-lg w-64 shadow-lg shadow-red-900/50">出走開始！</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startScreen = document.getElementById('start-screen');
+    const ruleModal = document.getElementById('rule-modal');
+    const startBtn = document.getElementById('start-btn');
+    const countdownText = document.getElementById('countdown-text');
+    const distanceEl = document.getElementById('distance-val');
+    const rankEl = document.getElementById('rank-val');
+    const staminaBar = document.getElementById('stamina-bar');
+    const mapHorsesContainer = document.getElementById('map-horses-container');
+    const comboDots = document.getElementById('combo-dots').children;
+    const boostStatus = document.getElementById('boost-status');
+
+    const CANVAS_WIDTH = 800;
+    const CANVAS_HEIGHT = 450;
+    const GROUND_Y = 220; 
+    const TRACK_HEIGHT = 200; 
+    const GRAVITY = 0.6;
+    const JUMP_FORCE = -11.5;
+    const GOAL_DISTANCE = 1000;
+    const DIRT_START_DISTANCE = 500;
+
+    let isGameRunning = false;
+    let isCountingDown = false;
+    let frameCount = 0;
+    let obstacles = [];
+    let particles = [];
+    let raceFinished = false;
+    let horses = [];
+    let playerHorse = null;
+    let worldSpeed = 0;
+    let finishersCount = 0;
+
+    const levels = [
+        { name: "やさしい", speedMult: 0.85, jumpIntelligence: 0.6 },
+        { name: "ふつう", speedMult: 1.0, jumpIntelligence: 0.85 },
+        { name: "つよい", speedMult: 1.15, jumpIntelligence: 0.98 }
+    ];
+    let selectedLevelIndex = 1;
+
+    const strategyNames = { 'normal': '先行', 'front': '逃げ', 'back': '追込' };
+
+    const frameColors = [
+        { bg: "#ffffff", text: "#000000", label: "1枠" },
+        { bg: "#1a1a1a", text: "#ffffff", label: "2枠" },
+        { bg: "#ef4444", text: "#ffffff", label: "3枠" },
+        { bg: "#3b82f6", text: "#ffffff", label: "4枠" },
+        { bg: "#facc15", text: "#000000", label: "5枠" },
+        { bg: "#22c55e", text: "#ffffff", label: "6枠" },
+        { bg: "#f97316", text: "#ffffff", label: "7枠" },
+        { bg: "#f472b6", text: "#ffffff", label: "8枠" },
+        { bg: "#a855f7", text: "#ffffff", label: "9番" },
+        { bg: "#06b6d4", text: "#ffffff", label: "10番" }
+    ];
+
+    const horseCoatColors = [
+        "#4b2e2a", "#2b1d1a", "#78350f",
+        "#1a1a1a", "#333333", "#000000",
+        "#94a3b8", "#cbd5e1", "#f1f5f9"
+    ];
+
+    const conditionStats = [
+        { label: "絶好調", icon: "▲▲", mult: 1.1, staminaEff: 0.9, colorClass: "cond-best" },
+        { label: "好調", icon: "▲", mult: 1.05, staminaEff: 0.95, colorClass: "cond-good" },
+        { label: "普通", icon: "▶", mult: 1.0, staminaEff: 1.0, colorClass: "cond-normal" },
+        { label: "不調", icon: "▼", mult: 0.95, staminaEff: 1.05, colorClass: "cond-bad" },
+        { label: "絶不調", icon: "▼▼", mult: 0.9, staminaEff: 1.1, colorClass: "cond-worst" }
+    ];
+
+    const horseBaseTypes = [
+        { name: "チョコ", speed: 6.5, stamina: 100, boostPower: 1.5, strategy: 'normal' },
+        { name: "ハヤテ", speed: 7.2, stamina: 85, boostPower: 1.6, strategy: 'front' },
+        { name: "レジェンド", speed: 6.0, stamina: 120, boostPower: 1.8, strategy: 'back' },
+        { name: "ブレイズ", speed: 6.2, stamina: 100, boostPower: 1.5, strategy: 'normal' },
+        { name: "コバルト", speed: 6.2, stamina: 110, boostPower: 1.5, strategy: 'normal' },
+        { name: "サクラ", speed: 6.8, stamina: 90, boostPower: 1.6, strategy: 'front' },
+        { name: "ミドリ", speed: 6.4, stamina: 105, boostPower: 1.5, strategy: 'normal' },
+        { name: "ゴールド", speed: 6.1, stamina: 115, boostPower: 1.7, strategy: 'back' },
+        { name: "クロウ", speed: 6.7, stamina: 95, boostPower: 1.6, strategy: 'front' },
+        { name: "スカイ", speed: 6.3, stamina: 110, boostPower: 1.5, strategy: 'normal' }
+    ];
+    
+    let currentHorseOptions = [];
+    let selectedOptionIndex = 0;
+
+    function showRules() { ruleModal.style.display = 'flex'; }
+    function closeRules() { ruleModal.style.display = 'none'; }
+
+    function generateIndividualData(base, index) {
+        const roll = () => 0.9 + Math.random() * 0.2;
+        const terrainSeed = Math.random();
+        const randomCoat = horseCoatColors[Math.floor(Math.random() * horseCoatColors.length)];
+        const frameCfg = frameColors[index % frameColors.length];
+        
+        return { 
+            ...base, 
+            color: randomCoat,
+            saddleColor: frameCfg.bg,
+            numberColor: frameCfg.text,
+            laneNumber: index + 1,
+            speed: base.speed * roll(),
+            stamina: base.stamina * roll(),
+            boostPower: base.boostPower * roll(),
+            jumpCost: 6 * (0.8 + Math.random() * 0.4),
+            turfBonus: 0.8 + (terrainSeed * 0.45),
+            dirtBonus: 0.8 + ((1 - terrainSeed) * 0.45),
+            condition: conditionStats[Math.floor(Math.random() * conditionStats.length)]
+        };
+    }
+
+    function initHorseSelector() {
+        if (currentHorseOptions.length === 0) {
+            currentHorseOptions = horseBaseTypes.map((base, idx) => generateIndividualData(base, idx));
+        }
+        renderHorseCards();
+    }
+
+    function renderHorseCards() {
+        const container = document.getElementById('horse-selector-container');
+        container.innerHTML = '';
+        currentHorseOptions.forEach((horse, idx) => {
+            const card = document.createElement('div');
+            card.className = `horse-card ${idx === selectedOptionIndex ? 'selected' : ''}`;
+            card.onclick = () => { selectedOptionIndex = idx; renderHorseCards(); };
+            
+            card.innerHTML = `
+                <div class="flex items-center justify-between mb-2">
+                    <div class="flex items-center gap-2">
+                        <div class="w-4 h-4 rounded shadow-sm border border-black/20 flex items-center justify-center text-[8px] font-bold" style="background: ${horse.saddleColor}; color: ${horse.numberColor}">
+                            ${horse.laneNumber}
+                        </div>
+                        <div class="font-black text-[11px] truncate w-20">${horse.name}</div>
+                    </div>
+                    <div class="text-[9px] font-bold ${horse.condition.colorClass} text-right leading-tight">
+                        ${horse.condition.icon}<br>${horse.condition.label}
+                    </div>
+                </div>
+                <div class="stat-label">スピード</div>
+                <div class="stat-bar-bg"><div class="stat-bar-fill" style="width:${Math.min(100, (horse.speed*horse.condition.mult/8.5)*100)}%; background:#ef4444"></div></div>
+                <div class="stat-label">スタミナ</div>
+                <div class="stat-bar-bg"><div class="stat-bar-fill" style="width:${Math.min(100, (horse.stamina/150)*100)}%; background:#3b82f6"></div></div>
+                <div class="stat-label">芝 / ダート</div>
+                <div class="flex gap-1 mt-1">
+                    <div class="flex-1 h-3 bg-green-900/50 rounded flex items-center justify-center text-[8px] font-black ${horse.turfBonus > horse.dirtBonus ? 'text-green-300' : 'text-white/20'}">芝: ${horse.turfBonus > 1.1 ? '◎' : horse.turfBonus > 1.0 ? '○' : '△'}</div>
+                    <div class="flex-1 h-3 bg-amber-900/50 rounded flex items-center justify-center text-[8px] font-black ${horse.dirtBonus > horse.turfBonus ? 'text-amber-300' : 'text-white/20'}">砂: ${horse.dirtBonus > 1.1 ? '◎' : horse.dirtBonus > 1.0 ? '○' : '△'}</div>
+                </div>
+                <div class="mt-2 pt-1 border-t border-white/10 text-center text-[10px] font-black opacity-80">${strategyNames[horse.strategy]}</div>
+            `;
+            container.appendChild(card);
+        });
+    }
+
+    class Horse {
+        constructor(id, data, isPlayer, laneIndex, difficulty = null) {
+            this.id = id;
+            this.laneNumber = data.laneNumber; 
+            this.name = data.name;
+            this.color = data.color;
+            this.isPlayer = isPlayer;
+            this.difficulty = difficulty;
+            this.strategy = data.strategy;
+            this.condition = data.condition;
+            this.x = 150; 
+            this.distance = 0; 
+            this.baseY = GROUND_Y + 15 + (laneIndex * 18);
+            this.y = this.baseY;
+            this.vy = 0;
+            this.isJumping = false;
+            this.baseSpeed = data.speed;
+            this.turfBonus = data.turfBonus;
+            this.dirtBonus = data.dirtBonus;
+            this.currentSpeed = 0; 
+            this.maxStamina = data.stamina;
+            this.stamina = data.stamina;
+            this.jumpCost = data.jumpCost;
+            this.boostPower = data.boostPower;
+            this.finished = false;
+            this.liveRank = 0;
+            this.finalRank = 0;
+            this.hitTimer = 0;
+            this.combo = 0;
+            this.boostTimer = 0;
+            this.saddleColor = data.saddleColor;
+            this.numberColor = data.numberColor;
+
+            this.mapDot = document.createElement('div');
+            this.mapDot.className = 'horse-dot';
+            this.mapDot.style.backgroundColor = this.saddleColor;
+            this.mapDot.style.color = this.numberColor;
+            this.mapDot.innerText = this.laneNumber;
+            if (isPlayer) {
+                this.mapDot.style.border = "2px solid white";
+                this.mapDot.style.boxShadow = "0 0 12px rgba(255,255,255,0.8)";
+                this.mapDot.style.zIndex = "2";
+            }
+            mapHorsesContainer.appendChild(this.mapDot);
+        }
+
+        update(obstacles) {
+            if (isCountingDown) {
+                this.updateMapPosition();
+                return;
+            }
+
+            if (this.finished) {
+                this.currentSpeed *= 0.98;
+                this.distance += this.currentSpeed / 15;
+                this.y += this.vy;
+                if (this.y < this.baseY) this.vy += GRAVITY;
+                else { this.y = this.baseY; this.vy = 0; }
+                this.updateMapPosition();
+                return;
+            }
+
+            const isOnDirt = this.distance >= DIRT_START_DISTANCE;
+            const terrainMult = isOnDirt ? this.dirtBonus : this.turfBonus;
+            const condMult = this.condition.mult;
+            
+            let strategyMult = 1.0;
+            if (this.strategy === 'front') strategyMult = 1.1;
+            else if (this.strategy === 'back') strategyMult = (this.distance < GOAL_DISTANCE * 0.6) ? 0.85 : 1.35;
+
+            const difficultyMult = this.isPlayer ? 1 : this.difficulty.speedMult;
+            const staminaMult = this.stamina <= 0 ? 0.6 : 1.0;
+
+            let targetSpeed = this.baseSpeed * terrainMult * condMult * strategyMult * difficultyMult * staminaMult;
+            if (this.boostTimer > 0) { targetSpeed *= this.boostPower; this.boostTimer--; }
+
+            if (this.currentSpeed < targetSpeed) this.currentSpeed += 0.12;
+            else if (this.currentSpeed > targetSpeed && this.hitTimer === 0) this.currentSpeed -= 0.08;
+
+            this.distance += this.currentSpeed / 15;
+            if (!this.isJumping && frameCount % 5 === 0) createParticles(this, isOnDirt ? 'dirt' : 'grass');
+
+            if (!this.isPlayer) this.think(obstacles);
+
+            this.y += this.vy;
+            if (this.y < this.baseY) this.vy += GRAVITY;
+            else { this.y = this.baseY; this.vy = 0; this.isJumping = false; }
+
+            if (this.stamina < this.maxStamina) this.stamina += 0.06 / this.condition.staminaEff;
+            if (this.hitTimer > 0) this.hitTimer--;
+            
+            if (this.distance >= GOAL_DISTANCE) { 
+                this.finished = true; 
+                this.distance = GOAL_DISTANCE; 
+                finishersCount++;
+                this.finalRank = finishersCount;
+            }
+            this.updateMapPosition();
+        }
+
+        updateMapPosition() {
+            const ratio = (this.distance / GOAL_DISTANCE);
+            const angle = ratio * Math.PI * 2 - Math.PI / 2;
+            const x = 100 + Math.cos(angle) * 85;
+            const y = 40 + Math.sin(angle) * 30;
+            this.mapDot.style.left = `${x}px`;
+            this.mapDot.style.top = `${y}px`;
+        }
+
+        think(obstacles) {
+            if (this.isJumping || this.hitTimer > 0) return;
+            const intel = this.difficulty.jumpIntelligence * this.condition.mult;
+            const range = 120 + (intel * 40);
+            const upcoming = obstacles.find(ob => {
+                const hX = this.x + (this.distance - (playerHorse ? playerHorse.distance : 0)) * 20;
+                return ob.x - hX > 0 && ob.x - hX < range;
+            });
+            if (upcoming && Math.random() < intel) this.jump();
+        }
+
+        jump() {
+            if (!this.isJumping && this.stamina >= this.jumpCost && !isCountingDown) {
+                this.vy = JUMP_FORCE; this.isJumping = true; this.stamina -= this.jumpCost;
+                if (this.isPlayer) createParticles(this, 'jump');
+            }
+        }
+
+        hit() {
+            if (this.hitTimer > 0) return;
+            this.currentSpeed = this.baseSpeed * 0.3;
+            this.hitTimer = 60; this.stamina = Math.max(0, this.stamina - 20);
+            this.combo = 0; this.boostTimer = 0;
+            if (this.isPlayer) { createParticles(this, 'hit'); updateComboUI(0); }
+        }
+
+        successJump() {
+            if (this.boostTimer > 0) return;
+            this.combo++;
+            if (this.isPlayer) {
+                updateComboUI(this.combo);
+                if (this.combo >= 4) { this.boostTimer = 180; this.combo = 0; setTimeout(() => updateComboUI(0), 100); }
+            }
+        }
+
+        draw(ctx) {
+            const displayX = this.isPlayer ? this.x : this.x + (this.distance - (playerHorse ? playerHorse.distance : 0)) * 20;
+            if (displayX < -150 || displayX > CANVAS_WIDTH + 150) return;
+            if (this.hitTimer > 0 && Math.floor(this.hitTimer / 5) % 2 === 0) return;
+
+            ctx.save();
+            ctx.translate(displayX, this.y);
+            
+            if (this.boostTimer > 0) { ctx.shadowBlur = 15; ctx.shadowColor = '#fbbf24'; }
+            
+            ctx.fillStyle = 'rgba(0,0,0,0.15)';
+            ctx.beginPath(); ctx.ellipse(30, (this.baseY - this.y) + 35, 25, 6, 0, 0, Math.PI * 2); ctx.fill();
+            
+            let runCycle;
+            if (isCountingDown) runCycle = frameCount * 0.15 + this.id; 
+            else runCycle = frameCount * Math.max(0.5, this.currentSpeed) * 0.08 + this.id;
+
+            const legPhase = !this.isJumping ? Math.sin(runCycle) : 0.8;
+            const headBob = !this.isJumping ? Math.cos(runCycle * 2) * 3 : -5;
+
+            ctx.strokeStyle = this.color; ctx.lineWidth = 4; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(12, 22); ctx.lineTo(12 - Math.cos(legPhase) * 12, 22 + Math.abs(Math.sin(legPhase)) * 14); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(18, 22); ctx.lineTo(18 - Math.sin(legPhase) * 12, 22 + Math.abs(Math.cos(legPhase)) * 14); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(45, 22); ctx.lineTo(45 + Math.sin(legPhase) * 12, 22 + Math.abs(Math.cos(legPhase)) * 14); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(52, 22); ctx.lineTo(52 + Math.cos(legPhase) * 12, 22 + Math.abs(Math.sin(legPhase)) * 14); ctx.stroke();
+            
+            ctx.fillStyle = this.color;
+            ctx.beginPath(); ctx.ellipse(30, 12, 28, 14, 0, 0, Math.PI * 2); ctx.fill();
+
+            ctx.save();
+            ctx.translate(52, 8 + headBob);
+            ctx.rotate(-Math.PI / 4);
+            ctx.beginPath(); ctx.ellipse(0, 0, 18, 8, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.translate(15, -5);
+            ctx.rotate(Math.PI / 4);
+            ctx.beginPath(); ctx.ellipse(0, 0, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(-2, -5); ctx.lineTo(2, -12); ctx.lineTo(6, -5); ctx.fill();
+            ctx.restore();
+
+            ctx.fillStyle = this.saddleColor;
+            ctx.strokeStyle = "rgba(0,0,0,0.1)";
+            ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.roundRect(15, 2, 22, 16, 2); ctx.fill(); ctx.stroke();
+            
+            ctx.fillStyle = this.numberColor;
+            ctx.font = "bold 10px Arial"; ctx.textAlign = "center";
+            ctx.fillText(this.laneNumber, 26, 14);
+
+            ctx.strokeStyle = this.color; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(2, 8); ctx.quadraticCurveTo(-15, 5 + legPhase * 5, -10, 25 + legPhase * 5); ctx.stroke();
+
+            if (this.isPlayer) {
+                ctx.fillStyle = "white";
+                ctx.font = 'black 12px Arial'; ctx.textAlign = 'center';
+                ctx.shadowBlur = 4; ctx.shadowColor = "black";
+                ctx.fillText('YOU', 30, -20);
+            }
+            ctx.restore();
+        }
+    }
+
+    function drawGoalBoard(ctx, x) {
+        if (x < -200 || x > CANVAS_WIDTH + 500) return;
+        
+        ctx.fillStyle = "white";
+        ctx.fillRect(x + 55, GROUND_Y, 20, TRACK_HEIGHT);
+
+        ctx.save();
+        ctx.translate(x + 65, GROUND_Y - 140);
+        
+        for (let i = 0; i < 7; i++) {
+            ctx.fillStyle = i % 2 === 0 ? "#ef4444" : "#ffffff";
+            ctx.fillRect(-5, i * 20, 10, 20);
+        }
+        
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.moveTo(-25, 0); ctx.lineTo(25, 0); ctx.lineTo(35, -50); ctx.lineTo(-35, -50); ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#000000"; ctx.lineWidth = 2; ctx.stroke();
+        
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath(); ctx.arc(0, -25, 18, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "white";
+        ctx.font = "bold 16px serif"; ctx.textAlign = "center";
+        ctx.fillText("G", 0, -19);
+
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath(); ctx.arc(0, -55, 6, 0, Math.PI * 2); ctx.fill();
+
+        ctx.restore();
+    }
+
+    function drawRealisticObstacle(ctx, ob) {
+        if (ob.x < -400 || ob.x > CANVAS_WIDTH + 400) return;
+
+        ctx.save();
+        if (ob.type === 'hurdle') {
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(ob.x + 2, GROUND_Y + 5, 4, TRACK_HEIGHT - 10);
+            ctx.fillRect(ob.x + ob.width - 6, GROUND_Y + 5, 4, TRACK_HEIGHT - 10);
+            for (let i = 0; i < 5; i++) {
+                const y = GROUND_Y + 15 + (i * 40);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(ob.x, y, ob.width, 15);
+                ctx.fillStyle = '#ef4444';
+                ctx.fillRect(ob.x + ob.width*0.25, y, ob.width*0.1, 15);
+                ctx.fillRect(ob.x + ob.width*0.65, y, ob.width*0.1, 15);
+            }
+        } else if (ob.type === 'fence') {
+            ctx.fillStyle = '#451a03';
+            ctx.fillRect(ob.x - 2, GROUND_Y, ob.width + 4, TRACK_HEIGHT);
+            ctx.fillStyle = '#064e3b';
+            ctx.fillRect(ob.x, GROUND_Y + 5, ob.width, TRACK_HEIGHT - 10);
+            ctx.fillStyle = '#14532d';
+            for (let i = 0; i < 40; i++) {
+                const dx = Math.random() * ob.width;
+                const dy = Math.random() * (TRACK_HEIGHT - 10);
+                ctx.beginPath(); ctx.arc(ob.x + dx, GROUND_Y + 5 + dy, 4 + Math.random()*4, 0, Math.PI*2); ctx.fill();
+            }
+        } else if (ob.type === 'water') {
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(ob.x - 5, GROUND_Y, ob.width + 10, TRACK_HEIGHT);
+            const grad = ctx.createLinearGradient(ob.x, GROUND_Y, ob.x + ob.width, GROUND_Y);
+            grad.addColorStop(0, '#1d4ed8'); grad.addColorStop(0.5, '#3b82f6'); grad.addColorStop(1, '#1d4ed8');
+            ctx.fillStyle = grad;
+            ctx.fillRect(ob.x, GROUND_Y + 4, ob.width, TRACK_HEIGHT - 8);
+        }
+        ctx.restore();
+    }
+
+    function drawStartGate(ctx, playerDistance) {
+        const gateX = 150 - playerDistance * 20;
+        if (gateX < -300 || gateX > CANVAS_WIDTH + 300) return;
+        ctx.save();
+        ctx.translate(gateX, GROUND_Y);
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 15, TRACK_HEIGHT + 20); ctx.fillRect(80, 0, 15, TRACK_HEIGHT + 20); 
+        ctx.fillStyle = '#cbd5e1'; ctx.fillRect(-10, -20, 115, 25);
+        for (let i = 0; i < 10; i++) {
+            const laneY = 15 + (i * 18);
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(0, laneY - 5, 85, 2);
+            const colorCfg = frameColors[i % frameColors.length];
+            if (isCountingDown) {
+                ctx.fillStyle = colorCfg.bg; ctx.fillRect(80, laneY - 8, 10, 16);
+            }
+        }
+        ctx.restore();
+    }
+
+    function selectLevel(index, element) {
+        selectedLevelIndex = index;
+        document.querySelectorAll('.level-card').forEach(card => card.classList.remove('selected'));
+        element.classList.add('selected');
+    }
+
+    function updateComboUI(combo) {
+        for (let i = 0; i < 4; i++) {
+            if (comboDots[i]) comboDots[i].className = `w-3 h-3 rounded-full ${i < combo ? 'bg-yellow-400 shadow-[0_0_8px_rgba(250,204,21,0.8)]' : 'bg-white/20'}`;
+        }
+    }
+
+    async function resetGame() {
+        frameCount = 0; obstacles = []; particles = []; raceFinished = false; finishersCount = 0;
+        mapHorsesContainer.innerHTML = '';
+        const diff = levels[selectedLevelIndex];
+        horses = [];
+        for (let i = 0; i < 10; i++) {
+            const data = currentHorseOptions[i];
+            const isPlayer = (i === selectedOptionIndex);
+            const horse = new Horse(i, data, isPlayer, i, diff);
+            horses.push(horse);
+            if (isPlayer) playerHorse = horse;
+        }
+        isGameRunning = true; isCountingDown = true;
+        startScreen.style.display = 'none';
+        await performCountdown();
+    }
+
+    async function performCountdown() {
+        const sequence = ["READY", "SET", "GO!"];
+        for (let word of sequence) {
+            countdownText.innerText = word;
+            countdownText.style.transform = 'scale(1.2)';
+            if (word === "GO!") { countdownText.style.color = "#22c55e"; isCountingDown = false; }
+            await new Promise(r => setTimeout(r, 800));
+            countdownText.style.transform = 'scale(0)';
+            await new Promise(r => setTimeout(r, 200));
+        }
+    }
+
+    function createParticles(h, type) {
+        const hX = h.isPlayer ? h.x : h.x + (h.distance - (playerHorse ? playerHorse.distance : 0)) * 20;
+        if (type === 'grass') particles.push({ x: hX + 20, y: h.baseY + 30, vx: -2, vy: -1, life: 1, size: 3, color: '#16a34a' });
+        else if (type === 'dirt') particles.push({ x: hX + 20, y: h.baseY + 30, vx: -3, vy: -2, life: 1, size: 4, color: '#92400e' });
+        else if (type === 'jump') for(let i=0; i<6; i++) particles.push({ x: hX + 20, y: h.baseY + 30, vx: (Math.random()-0.5)*4, vy: -3, life: 1, size: 4, color: '#ffffff' });
+        else if (type === 'hit') for(let i=0; i<15; i++) particles.push({ x: hX + 30, y: h.y + 15, vx: (Math.random()-0.5)*10, vy: (Math.random()-0.5)*10, life: 1, size: 5, color: '#fee2e2' });
+    }
+
+    function update() {
+        if (!isGameRunning || !playerHorse) return;
+        frameCount++; worldSpeed = playerHorse.currentSpeed;
+        if (frameCount % 90 === 0 && !playerHorse.finished && !isCountingDown && playerHorse.distance < GOAL_DISTANCE - 100) {
+            obstacles.push({ x: CANVAS_WIDTH + 200, width: Math.random() > 0.8 ? 120 : 40, type: ['hurdle', 'water', 'fence'][Math.floor(Math.random()*3)], passed: [] });
+        }
+        horses.forEach(h => h.update(obstacles));
+        const sorted = [...horses].sort((a, b) => b.distance - a.distance);
+        horses.forEach(h => { if (!h.finished) h.liveRank = sorted.findIndex(s => s.id === h.id) + 1; });
+        rankEl.innerText = playerHorse.finished ? playerHorse.finalRank : playerHorse.liveRank;
+        distanceEl.innerText = Math.floor(Math.min(playerHorse.distance, GOAL_DISTANCE));
+        staminaBar.style.width = (playerHorse.stamina / playerHorse.maxStamina * 100) + '%';
+        if (playerHorse.boostTimer > 0) boostStatus.classList.remove('hidden'); else boostStatus.classList.add('hidden');
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            let ob = obstacles[i]; ob.x -= worldSpeed;
+            horses.forEach(h => {
+                if (h.finished || isCountingDown) return;
+                const hX = h.isPlayer ? h.x : h.x + (h.distance - playerHorse.distance) * 20;
+                if (hX + 50 > ob.x && hX + 10 < ob.x + ob.width && h.y >= h.baseY - 10) h.hit();
+                else if (hX + 10 >= ob.x + ob.width && !ob.passed.includes(h.id)) { ob.passed.push(h.id); if (h.hitTimer === 0) h.successJump(); }
+            });
+            if (ob.x < -400) obstacles.splice(i, 1);
+        }
+        particles.forEach((p, i) => { p.x -= worldSpeed * 0.5; p.y += p.vy; p.life -= 0.02; if (p.life <= 0) particles.splice(i, 1); });
+        if (horses.every(h => h.finished) && !raceFinished) { raceFinished = true; setTimeout(showResults, 1500); }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+        skyGrad.addColorStop(0, '#0ea5e9'); skyGrad.addColorStop(1, '#7dd3fc');
+        ctx.fillStyle = skyGrad; ctx.fillRect(0, 0, CANVAS_WIDTH, GROUND_Y);
+        const playerDist = playerHorse ? playerHorse.distance : 0;
+        const sOffset = (playerDist * 4) % 400;
+        for (let i = -1; i < 3; i++) {
+            let x = i * 400 - sOffset;
+            ctx.fillStyle = '#475569'; ctx.beginPath(); ctx.moveTo(x, GROUND_Y-120); ctx.lineTo(x+380, GROUND_Y-120); ctx.lineTo(x+400, GROUND_Y-20); ctx.lineTo(x-20, GROUND_Y-20); ctx.fill();
+        }
+        if (playerHorse) {
+            const screenLeftDist = playerDist - (playerHorse.x / 20);
+            ctx.fillStyle = '#22c55e'; ctx.fillRect(0, GROUND_Y, CANVAS_WIDTH, TRACK_HEIGHT);
+            const dirtScreenX = (DIRT_START_DISTANCE - screenLeftDist) * 20;
+            if (dirtScreenX < CANVAS_WIDTH) ctx.fillStyle = '#b45309'; ctx.fillRect(Math.max(0, dirtScreenX), GROUND_Y, CANVAS_WIDTH, TRACK_HEIGHT);
+            const goalX = playerHorse.x + (GOAL_DISTANCE - playerHorse.distance) * 20;
+            drawGoalBoard(ctx, goalX);
+        }
+        drawStartGate(ctx, playerDist);
+        obstacles.forEach(ob => drawRealisticObstacle(ctx, ob));
+        [...horses].sort((a,b) => a.baseY - b.baseY).forEach(h => h.draw(ctx));
+        particles.forEach(p => { ctx.globalAlpha = p.life; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill(); });
+        ctx.globalAlpha = 1;
+    }
+
+    function showResults() {
+        isGameRunning = false; startScreen.style.display = 'flex';
+        const res = [...horses].sort((a,b) => a.finalRank - b.finalRank);
+        startScreen.innerHTML = `
+            <h1 class="text-4xl font-black italic mb-2">第 ${playerHorse.finalRank} 位</h1>
+            <p class="text-xs mb-4 opacity-60">最終結果一覧</p>
+            <div class="w-full max-w-sm mb-6 bg-black/40 p-3 rounded-xl border border-white/10 overflow-y-auto max-h-[50vh]">
+                ${res.map(h=>`<div class="flex items-center justify-between py-2 border-b border-white/5 ${h.isPlayer?'text-yellow-400 font-bold':'opacity-80'}">
+                    <div class="flex items-center gap-3">
+                        <span class="w-5 text-center font-black">${h.finalRank}</span>
+                        <div class="w-6 h-6 rounded flex items-center justify-center border border-black/10 text-[10px] font-bold" style="background:${h.saddleColor}; color:${h.numberColor}">${h.laneNumber}</div>
+                        <span class="text-sm truncate w-24">${h.isPlayer?'あなた':h.name}</span>
+                    </div>
+                    <span class="${h.condition.colorClass} text-[10px] font-bold">${h.condition.label}</span>
+                </div>`).join('')}
+            </div>
+            <button onclick="location.reload()" class="btn">タイトルへ戻る</button>`;
+    }
+
+    function gameLoop() { update(); draw(); requestAnimationFrame(gameLoop); }
+    canvas.width = CANVAS_WIDTH; canvas.height = CANVAS_HEIGHT;
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space') playerHorse?.jump(); });
+    canvas.addEventListener('mousedown', () => playerHorse?.jump());
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); playerHorse?.jump(); }, {passive: false});
+    startBtn.addEventListener('click', resetGame);
+    initHorseSelector(); gameLoop();
+</script>
+</body>
+</html>
